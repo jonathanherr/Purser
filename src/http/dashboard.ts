@@ -476,6 +476,12 @@ function dashboardHtml(): string {
   });
   $('signout').addEventListener('click', async () => { await api('/app/api/logout', {}); show('signin'); });
 
+  // Chrome lets a script close a tab that has only one history entry (or was opened by a link),
+  // and Plaid's frame can call close() on this window from inside its iframe, which an override
+  // here can't intercept. A second history entry makes this tab one that scripts can't close.
+  try { if (history.length <= 1 || window.opener) { history.replaceState({ purser: 0 }, ''); history.pushState({ purser: 1 }, ''); } } catch (e) {}
+  try { window.opener = null; } catch (e) {}
+
   async function boot() {
     try { await refresh(); } catch (e) { return; }
     const pending = store.get('purser.link');
