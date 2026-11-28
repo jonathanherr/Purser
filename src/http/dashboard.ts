@@ -408,6 +408,7 @@ function dashboardHtml(): string {
     const handler = Plaid.create({
       token, receivedRedirectUri,
       onSuccess: async (public_token, meta) => {
+        linking = false;
         store.del('purser.link');
         if (fixing) { toast('Reconnected. Syncing...'); await api('/app/api/plaid/sync', { institutionId: fixing }); }
         else {
@@ -421,16 +422,22 @@ function dashboardHtml(): string {
         setTimeout(refresh, 8000);
       },
       onEvent: (event, m) => {
-        if (!['ERROR', 'EXIT', 'FAIL_OAUTH', 'SELECT_INSTITUTION', 'HANDOFF', 'OPEN_OAUTH', 'OPEN', 'TRANSITION_VIEW'].includes(event)) return;
         api('/app/api/plaid/event', { event, error_code: m.error_code || undefined, error_type: m.error_type || undefined,
           error_message: m.error_message || undefined, institution_id: m.institution_id || undefined,
           institution_name: m.institution_name || undefined, status: m.exit_status || undefined, view: m.view_name || undefined }).catch(() => {});
       },
-      onExit: (err) => { store.del('purser.link'); if (err) toast((HELP[err.error_code] || err.display_message || err.error_message || 'Plaid stopped.') + ' (' + err.error_code + ')'); refresh(); },
+      onExit: (err) => { linking = false; store.del('purser.link'); if (err) toast((HELP[err.error_code] || err.display_message || err.error_message || 'Plaid stopped.') + ' (' + err.error_code + ')'); refresh(); },
     });
     handler.open();
   }
+  // If the page is hidden or unloaded mid-link, record it, to tell a closed tab from a Plaid error.
+  let linking = false;
+  const pageEvent = (event) => { if (linking) api('/app/api/plaid/event', { event, view: navigator.userAgent.slice(0, 60) }).catch(() => {}); };
+  addEventListener('pagehide', () => pageEvent('PAGE_HIDE'));
+  document.addEventListener('visibilitychange', () => pageEvent(document.hidden ? 'PAGE_HIDDEN' : 'PAGE_VISIBLE'));
+
   async function startLink(institutionId) {
+    linking = true;
     const r = await api('/app/api/plaid/link-token', institutionId ? { institutionId } : {});
     if (r.error) return toast(r.error);
     // Kept for the return from a bank's own sign-in page (/plaid/oauth).
