@@ -95,7 +95,9 @@ describe('dashboard', () => {
     // Repair uses Plaid update mode with the connection's own access token.
     const fix = await call('/app/api/plaid/link-token', { institutionId: h.jInst });
     expect(fix.body.linkToken).toBeTruthy();
-    expect(linkCalls.at(-1)).toMatchObject({ memberId: 'jonathan', accessToken: 'access-j', redirectUri: `${BASE}/plaid/oauth` });
+    expect(linkCalls.at(-1)).toMatchObject({ memberId: 'jonathan', accessToken: 'access-j', redirectUri: undefined });
+    await call('/app/api/plaid/link-token', { institutionId: h.jInst, mobile: true });
+    expect(linkCalls.at(-1)).toMatchObject({ redirectUri: `${BASE}/plaid/oauth` });
     expect((await call('/app/api/plaid/link-token', { institutionId: theirs.id })).status).toBe(403);
     expect((await call('/app/api/plaid/sync', { institutionId: theirs.id })).status).toBe(403);
 
