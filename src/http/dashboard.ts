@@ -169,7 +169,7 @@ export function dashboardRoutes(deps: DashboardDeps) {
   /** A Link token for a new connection, or update mode for one of the member's own connections. */
   app.post('/app/api/plaid/link-token', csrf, async (c) => {
     if (!deps.plaid) return c.json({ error: 'Plaid is not configured on this vault.' }, 503);
-    const body = z.object({ institutionId: z.string().optional() }).safeParse(await c.req.json().catch(() => ({})));
+    const body = z.object({ institutionId: z.string().optional(), mobile: z.boolean().optional() }).safeParse(await c.req.json().catch(() => ({})));
     if (!body.success) return c.json({ error: 'bad request' }, 400);
     const me = c.get('member').id;
     let accessToken: string | undefined;
@@ -178,7 +178,10 @@ export function dashboardRoutes(deps: DashboardDeps) {
       accessToken = await openAccessToken(db, deps.kp, body.data.institutionId);
     }
     try {
-      const t = await createLinkToken(deps.plaid, me, { webhook: deps.plaidWebhookUrl, redirectUri: oauthReturnUrl(c), accessToken });
+      // The OAuth return page is only for phones, where a bank's sign-in replaces the page. On a
+      // computer Plaid opens the bank in a pop-up and needs no redirect.
+      const redirectUri = body.data.mobile ? oauthReturnUrl(c) : undefined;
+      const t = await createLinkToken(deps.plaid, me, { webhook: deps.plaidWebhookUrl, redirectUri, accessToken });
       await audit(db, {
         actor: { type: 'member', id: me },
         action: 'link.token',
@@ -266,7 +269,8 @@ function later(deps: DashboardDeps, work: Promise<unknown>) {
 }
 
 /** Asks Plaid for a Link token, with the OAuth return page when the Dashboard allows it. */
-async function createLinkToken(plaid: PlaidLike, memberId: string, opts: { webhook?: string; redirectUri: string; accessToken?: string }) {
+async function createLinkToken(plaid: PlaidLike, memberId: string, opts: { webhook?: string; redirectUri?: string; accessToken?: string }) {
+  if (!opts.redirectUri) return { ...(await plaid.createLinkToken(memberId, opts)), oauthReturn: false };
   try {
     return { ...(await plaid.createLinkToken(memberId, opts)), oauthReturn: true };
   } catch (e) {
@@ -434,11 +438,17 @@ function dashboardHtml(): string {
   let linking = false;
   const pageEvent = (event) => { if (linking) api('/app/api/plaid/event', { event, view: navigator.userAgent.slice(0, 60) }).catch(() => {}); };
   addEventListener('pagehide', () => pageEvent('PAGE_HIDE'));
+  addEventListener('beforeunload', () => pageEvent('BEFORE_UNLOAD'));
+  // Keep this tab open while linking: a script calling window.close() would otherwise close a
+  // tab that was opened from a link, dropping you into another tab mid sign-in.
+  const realClose = window.close.bind(window);
+  window.close = () => { if (linking) pageEvent('WINDOW_CLOSE_BLOCKED'); else realClose(); };
   document.addEventListener('visibilitychange', () => pageEvent(document.hidden ? 'PAGE_HIDDEN' : 'PAGE_VISIBLE'));
 
   async function startLink(institutionId) {
     linking = true;
-    const r = await api('/app/api/plaid/link-token', institutionId ? { institutionId } : {});
+    const mobile = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
+    const r = await api('/app/api/plaid/link-token', institutionId ? { institutionId, mobile } : { mobile });
     if (r.error) return toast(r.error);
     // Kept for the return from a bank's own sign-in page (/plaid/oauth).
     store.set('purser.link', JSON.stringify({ token: r.linkToken, fixing: institutionId || null }));
